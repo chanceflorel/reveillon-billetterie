@@ -62,6 +62,10 @@ input:focus,select:focus{outline:2px solid var(--gold);border-color:transparent}
 .hact{display:flex;gap:8px;margin-top:8px}
 .hact .chip{padding:6px 12px;font-size:12px}
 .chip.wa{background:#25d36622;color:#9ef0b8;border-color:#25d36655}
+.chip.ed{background:#f3c96922;color:var(--gold2)}
+.hedit{margin-top:10px;display:grid;gap:8px}
+.hedit label{margin:0;font-size:12px}
+.hedit input{padding:10px 12px;font-size:15px;margin-top:4px}
 .chip.del{background:#d62f3a22;color:#ff9aa1;border-color:#d62f3a66}
 .btn+.btn{margin-top:10px}
 .chip{background:#ffffff14;color:var(--gold2);border:1px solid #f3c96940;border-radius:99px;padding:8px 14px;font:600 13px Inter,sans-serif;cursor:pointer}
@@ -800,32 +804,58 @@ function renderStats(s) {
       <td>Total</td><td class="n">${fmt(s.total)}</td><td class="n">${MAD(s.montant)}</td><td class="n">${fmt(s.envoyes)}</td><td class="n">${fmt(s.entrees)}</td>
     </tr></tfoot>`;
 
-  if (!$("#hist").hidden) renderHist();
+  if (!$("#hist").hidden && !editing) renderHist();
   if (!$("#sellersSheet").hidden) renderSellers();
 }
 
 /* ---------- HISTORIQUE ---------- */
 $("#openHist").onclick = () => { renderHist(); $("#hist").hidden = false; };
-$("#closeHist").onclick = () => { $("#hist").hidden = true; };
+$("#closeHist").onclick = () => { editing = null; $("#hist").hidden = true; };
+
+let editing = null; // billet en cours de modification dans l'historique (brouillon)
+
+function histEditForm(e) {
+  return `
+    <span class="hedit" data-edit="${e.code}">
+      <label>Nom<input data-f="nom" value="${esc(e.nom)}" maxlength="80"></label>
+      <label>Numéro WhatsApp<input data-f="tel" inputmode="tel" value="${esc(e.tel)}"></label>
+      <label>Prix (DH)<input data-f="prix" type="number" min="1" step="1" inputmode="numeric" value="${esc(String(e.prix))}"></label>
+      <label>Vendeur<input data-f="vendeur" value="${esc(e.vendeur)}" maxlength="40"></label>
+      <span class="hact">
+        <button class="chip wa" data-hsave="${e.code}">Enregistrer</button>
+        <button class="chip" data-hcancel="1">Annuler</button>
+      </span>
+    </span>`;
+}
 
 function renderHist() {
   const list = lastStats?.recent || [];
   $("#histList").innerHTML = list.length
-    ? list.map((t) => `
+    ? list.map((t) => {
+        const isEdit = editing && editing.code === t.code;
+        return `
         <div class="row">
           <span>
             ${esc(t.nom)}<br>
             <span class="mono" style="font-size:12px">${t.code}</span><br>
             <small style="color:var(--mut)">${esc(t.vendeur)} · ${MAD(t.prix)} · ${new Date(t.cree).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</small>
-            <span class="hact">
+            ${isEdit ? histEditForm(editing) : `<span class="hact">
               <button class="chip wa" data-hwa="${t.code}">${t.envoye ? "Renvoyer WhatsApp" : "Envoyer WhatsApp"}</button>
+              <button class="chip ed" data-hedit="${t.code}">Modifier</button>
               <button class="chip del" data-hdel="${t.code}">Supprimer</button>
-            </span>
+            </span>`}
           </span>
           ${pill(t)}
-        </div>`).join("")
+        </div>`;
+      }).join("")
     : `<p class="hint">Aucune vente pour l'instant.</p>`;
 }
+
+// le brouillon suit la saisie (l'écran n'est pas redessiné pendant qu'on modifie)
+$("#histList").addEventListener("input", (e) => {
+  const f = e.target.dataset?.f;
+  if (f && editing) editing[f] = e.target.value;
+});
 
 $("#histList").onclick = async (e) => {
   const b = e.target.closest("button");
@@ -836,6 +866,41 @@ $("#histList").onclick = async (e) => {
     const t = list.find((x) => x.code === b.dataset.hwa);
     if (!t || !t.tel) return alert("Numéro introuvable pour ce billet.");
     try { await shareTicket(t, b); } catch (err) { alert("Envoi impossible : " + err.message); }
+    return;
+  }
+
+  if (b.dataset.hedit) {
+    const t = list.find((x) => x.code === b.dataset.hedit);
+    if (!t) return;
+    editing = { code: t.code, nom: t.nom, tel: t.tel || "", prix: t.prix, vendeur: t.vendeur };
+    renderHist();
+    return;
+  }
+
+  if (b.dataset.hcancel) {
+    editing = null;
+    renderHist();
+    return;
+  }
+
+  if (b.dataset.hsave) {
+    if (!editing) return;
+    const d = { ...editing };
+    b.disabled = true;
+    try {
+      const { ticket } = await api("update", d);
+      editing = null;
+      if (lastStats) {
+        lastStats.recent = lastStats.recent.map((x) => (x.code === ticket.code ? { ...x, ...ticket } : x));
+      }
+      fresh = fresh.map((x) => (x.code === ticket.code ? { ...x, ...ticket } : x));
+      renderHist();
+      renderFresh();
+      loadStats(); // totaux et tableau des vendeurs mis à jour depuis le serveur
+    } catch (err) {
+      b.disabled = false;
+      alert("Modification impossible : " + err.message);
+    }
     return;
   }
 

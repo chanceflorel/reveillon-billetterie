@@ -115,6 +115,35 @@ async function handle(event) {
     return reply(200, { ok: true });
   }
 
+  // Modifier un billet (nom, numéro, prix, vendeur) : ne change ni le code, ni le QR, ni l'état envoyé/entré
+  if (action === "update") {
+    const code = String(body.code || "").toUpperCase();
+    if (!/^[A-Z2-9]{10}$/.test(code)) return reply(400, { error: "Code de billet invalide." });
+    const nom = String(body.nom || "").trim().slice(0, 80);
+    const tel = String(body.tel || "").replace(/\D/g, "");
+    const vendeur = String(body.vendeur || "").trim().slice(0, 40);
+    const prix = Number(body.prix);
+    if (!nom) return reply(400, { error: "Le nom est obligatoire." });
+    if (tel.length < 8 || tel.length > 15) return reply(400, { error: "Numéro WhatsApp invalide." });
+    if (!vendeur) return reply(400, { error: "Le nom du vendeur est obligatoire." });
+    if (!(prix > 0) || prix > 100000) return reply(400, { error: "Prix invalide." });
+
+    const key = "t/" + code;
+    for (let i = 0; i < 4; i++) {
+      const current = await store.getWithMetadata(key, { type: "json" });
+      if (!current || !current.data) return reply(404, { error: "Billet introuvable (supprimé entre-temps ?)." });
+      // on part du billet enregistré : seuls ces 4 champs changent, tout le reste est conservé
+      const updated = { ...current.data, nom, tel, vendeur, prix };
+      try {
+        await store.setJSON(key, updated, { onlyIfMatch: current.etag });
+      } catch {
+        continue; // quelqu'un l'a modifié/validé à la même seconde : on relit et on réessaie
+      }
+      return reply(200, { ticket: { ...pub(updated), tel: updated.tel } });
+    }
+    return reply(409, { error: "Le billet est modifié en même temps ailleurs, réessaie." });
+  }
+
   // Valider l'entrée : un billet ne peut être validé qu'une seule fois
   if (action === "validate") {
     const code = String(body.code || "").toUpperCase();
