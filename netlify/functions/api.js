@@ -105,6 +105,16 @@ async function handle(event) {
     return reply(200, { ok: true });
   }
 
+  // Supprimer un seul billet (depuis l'historique) : ne touche à aucun autre billet
+  if (action === "delete") {
+    const code = String(body.code || "").toUpperCase();
+    if (!/^[A-Z2-9]{10}$/.test(code)) return reply(400, { error: "Code de billet invalide." });
+    const ticket = await store.get("t/" + code, { type: "json" });
+    if (!ticket) return reply(404, { error: "Billet introuvable (déjà supprimé ?)." });
+    await store.delete("t/" + code);
+    return reply(200, { ok: true });
+  }
+
   // Valider l'entrée : un billet ne peut être validé qu'une seule fois
   if (action === "validate") {
     const code = String(body.code || "").toUpperCase();
@@ -167,7 +177,7 @@ async function handle(event) {
     const recent = [...tickets]
       .sort((a, b) => String(b.cree).localeCompare(String(a.cree)))
       .slice(0, 500)
-      .map(pub);
+      .map((t) => ({ ...pub(t), tel: t.tel }));
 
     return reply(200, {
       total: tickets.length,

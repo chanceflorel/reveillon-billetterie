@@ -59,6 +59,10 @@ input:focus,select:focus{outline:2px solid var(--gold);border-color:transparent}
 .btn.red{background:linear-gradient(90deg,#b71c2a,#e53945,#b71c2a);background-size:200% auto;color:#fff}
 .btn.wa{background:linear-gradient(90deg,#1faa52,#25d366);color:#04230f}
 .btn:disabled{opacity:.5;cursor:default}
+.hact{display:flex;gap:8px;margin-top:8px}
+.hact .chip{padding:6px 12px;font-size:12px}
+.chip.wa{background:#25d36622;color:#9ef0b8;border-color:#25d36655}
+.chip.del{background:#d62f3a22;color:#ff9aa1;border-color:#d62f3a66}
 .btn+.btn{margin-top:10px}
 .chip{background:#ffffff14;color:var(--gold2);border:1px solid #f3c96940;border-radius:99px;padding:8px 14px;font:600 13px Inter,sans-serif;cursor:pointer}
 .tabs{position:fixed;bottom:0;left:0;right:0;z-index:5;display:flex;gap:6px;background:#06170fe8;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);border-top:1px solid #f3c96933;padding:8px 10px calc(8px + env(safe-area-inset-bottom))}
@@ -813,11 +817,50 @@ function renderHist() {
             ${esc(t.nom)}<br>
             <span class="mono" style="font-size:12px">${t.code}</span><br>
             <small style="color:var(--mut)">${esc(t.vendeur)} · ${MAD(t.prix)} · ${new Date(t.cree).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</small>
+            <span class="hact">
+              <button class="chip wa" data-hwa="${t.code}">${t.envoye ? "Renvoyer WhatsApp" : "Envoyer WhatsApp"}</button>
+              <button class="chip del" data-hdel="${t.code}">Supprimer</button>
+            </span>
           </span>
           ${pill(t)}
         </div>`).join("")
     : `<p class="hint">Aucune vente pour l'instant.</p>`;
 }
+
+$("#histList").onclick = async (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  const list = lastStats?.recent || [];
+
+  if (b.dataset.hwa) {
+    const t = list.find((x) => x.code === b.dataset.hwa);
+    if (!t || !t.tel) return alert("Numéro introuvable pour ce billet.");
+    try { await shareTicket(t, b); } catch (err) { alert("Envoi impossible : " + err.message); }
+    return;
+  }
+
+  if (b.dataset.hdel) {
+    const t = list.find((x) => x.code === b.dataset.hdel);
+    if (!t) return;
+    const warn = t.utilise ? "\n\nAttention : ce billet a déjà été validé à l'entrée." : "";
+    if (!confirm(`Supprimer le billet de ${t.nom} (${t.code}) ?${warn}\n\nLe QR code ne sera plus valable.`)) return;
+    b.disabled = true;
+    try {
+      await api("delete", { code: t.code });
+    } catch (err) {
+      b.disabled = false;
+      return alert("Suppression impossible : " + err.message);
+    }
+    // mise à jour immédiate de l'écran, puis chiffres exacts depuis le serveur
+    if (lastStats) {
+      lastStats.recent = lastStats.recent.filter((x) => x.code !== t.code);
+      renderHist();
+    }
+    fresh = fresh.filter((x) => x.code !== t.code);
+    renderFresh();
+    loadStats();
+  }
+};
 
 /* ---------- TOUS LES VENDEURS ---------- */
 $("#openSellers").onclick = () => { renderSellers(); $("#sellersSheet").hidden = false; };
